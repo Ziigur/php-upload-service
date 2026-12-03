@@ -67,37 +67,139 @@ Environment variables; see [deploy/env.example](deploy/env.example).
 go test -race ./...
 ```
 
-## Server setup (once, Ubuntu)
+## Setting up on a new server
 
-Copy the `deploy/` directory to the server, then in it:
+What lives where once it is running:
+
+| What | Where on the server |
+|---|---|
+| Program | `/usr/local/bin/upload-service` |
+| Settings | `/etc/upload-service/env` |
+| Uploaded files | `/var/lib/upload-service/uploads/` |
+| Service definition | `/etc/systemd/system/upload-service.service` |
+| Public routing | the site's block in `/etc/caddy/Caddyfile` |
+
+**You need:** an Ubuntu server with Caddy installed and sudo rights, a domain
+whose DNS points to it, and on your own machine this repo plus Go 1.23+
+(`sudo snap install go --classic`).
+
+Steps marked **[local]** run in this repo on your machine, **[server]** on the server.
+
+**1. [local] Point the deploy script at the server and copy the setup files**
+
+Put the new server in `.env.local` (not committed):
+
+```
+SSH_USER=youruser
+SSH_HOST=new.server.address
+```
 
 ```sh
-# 1. Service user and config
-sudo useradd --system --no-create-home --shell /usr/sbin/nologin upload-service
-sudo mkdir -p /etc/upload-service
-sudo cp env.example /etc/upload-service/env      # then edit it
-sudo chmod 600 /etc/upload-service/env
+scp -r deploy youruser@new.server.address:/tmp/upload-deploy
+```
 
-# 2. systemd unit
-sudo cp upload-service.service /etc/systemd/system/
+**2. [server] Create the user, settings and service**
+
+```sh
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin upload-service
+sudo mkdir -p /etc/upload-service /var/lib/upload-service/uploads
+sudo cp /tmp/upload-deploy/env.example /etc/upload-service/env
+sudo chmod 600 /etc/upload-service/env
+sudo cp /tmp/upload-deploy/upload-service.service /etc/systemd/system/
 sudo systemctl daemon-reload
 ```
 
-Then run `./deploy.sh` from your machine (needs `SSH_USER` and `SSH_HOST` in
-`.env.local`). It runs the tests, builds the binary, copies it to
-`/usr/local/bin/upload-service` and restarts the service. On first install,
-enable it with `sudo systemctl enable --now upload-service`.
+Edit the settings (`sudo nano /etc/upload-service/env`). At minimum set
+`PUBLIC_BASE_URL` to the public address, e.g. `https://upload.example.com`.
+If port 8080 is taken (`sudo ss -ltnp | grep ':8080 '` prints something),
+change `LISTEN_ADDR` and use the same port in step 5.
 
-Check it locally on the server before switching Caddy:
+**3. [server] Only when moving from an old server: copy the files**
+
+Skip this on a fresh install. Run from your machine, replacing `old` and `new`
+with the SSH addresses of the servers:
 
 ```sh
-curl http://127.0.0.1:8080/
-curl -F file=@test.png http://127.0.0.1:8080/upload.php
-journalctl -u upload-service -f
+ssh old 'sudo tar czf - -C /var/lib/upload-service uploads' > uploads.tar.gz
+scp uploads.tar.gz new:/tmp/
+ssh -t new 'sudo tar xzf /tmp/uploads.tar.gz -C /var/lib/upload-service && rm /tmp/uploads.tar.gz'
 ```
 
-Finally point the Caddy site at the service (see
-[deploy/Caddyfile.example](deploy/Caddyfile.example)) and `sudo systemctl reload caddy`.
+Also copy the settings you changed on the old server
+(`ssh -t old 'sudo cat /etc/upload-service/env'`) into the new
+`/etc/upload-service/env`. Keep the same `PUBLIC_BASE_URL` so all existing file
+links keep working.
+
+If the old server is still the PHP version, its files are in the `uploads/`
+folder next to `upload.php`: use that folder in the first command instead, and
+see [Migrating from the PHP version](#migrating-from-the-php-version) first.
+
+**Then, on fresh installs and moves alike [server]:**
+
+```sh
+sudo chown -R upload-service:upload-service /var/lib/upload-service
+```
+
+**4. [local] Build and install the program**
+
+```sh
+./deploy.sh
+```
+
+It runs the tests, builds the binary, copies it to the server and starts the
+service; it asks for your sudo password on the server. Then make it start on boot
+and check that it answers:
+
+```sh
+# [server]
+sudo systemctl enable upload-service
+curl http://127.0.0.1:8080/
+echo test > /tmp/t.txt && curl -F file=@/tmp/t.txt http://127.0.0.1:8080/upload.php
+```
+
+**5. [server] Route the domain to the service**
+
+Add the site to `/etc/caddy/Caddyfile` (if the server already has a block for
+this domain, back up the file first and replace that block):
+
+```
+upload.example.com {
+	request_body {
+		max_size 30MB
+	}
+	reverse_proxy 127.0.0.1:8080
+}
+```
+
+```sh
+sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
+```
+
+When moving servers, now change the domain's DNS record to the new server's IP.
+Caddy fetches the HTTPS certificate on its own once DNS points to it.
+
+**6. [local] Test the public address**
+
+```sh
+curl https://upload.example.com/
+echo hi > t.txt && curl -F file=@t.txt https://upload.example.com/upload.php
+```
+
+**When moving:** if someone uploaded files to the old server after step 3,
+repeat step 3 and the `chown` command (it only adds the new files). Once the new server
+has worked for a while, stop the old one with
+`sudo systemctl disable --now upload-service` and remove its Caddy block.
+
+**If something goes wrong:** `journalctl -u upload-service -n 50` on the server
+shows the service's log. When moving, pointing DNS back to the old server undoes
+the move.
+
+### Changing settings later
+
+Edit `/etc/upload-service/env` and run `sudo systemctl restart upload-service`.
+To update the program, run `./deploy.sh` again. Re-run it every few months
+even without code changes, so the binary picks up Go security fixes;
+`govulncheck ./...` tells you whether a known vulnerability affects the code.
 
 ## Migrating from the PHP version
 
