@@ -1,4 +1,5 @@
 #!/bin/sh
+# Run the service locally.
 
 # Load .env first (default values)
 if [ -f .env ]; then
@@ -10,4 +11,4 @@ if [ -f .env.local ]; then
   export $(grep -v '^#' .env.local | xargs)
 fi
 
-php -S localhost:$APP_PORT
+exec go run .

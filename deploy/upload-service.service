@@ -1,0 +1,45 @@
+[Unit]
+Description=File upload service
+After=network.target
+
+[Service]
+Type=simple
+User=upload-service
+Group=upload-service
+EnvironmentFile=/etc/upload-service/env
+ExecStart=/usr/local/bin/upload-service
+Restart=on-failure
+RestartSec=2
+
+# Creates /var/lib/upload-service owned by the service user.
+StateDirectory=upload-service
+StateDirectoryMode=0750
+UMask=0027
+
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ReadWritePaths=/var/lib/upload-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

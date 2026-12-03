@@ -1,0 +1,21 @@
+# Replace the old PHP block (php_fastcgi / file_server) for this site with this.
+upload.example.com {
+	# Keep slightly above MAX_FILE_SIZE (multipart overhead).
+	request_body {
+		max_size 30MB
+	}
+	reverse_proxy 127.0.0.1:8080
+}
+
+# If the service lives under a path of an existing site instead, e.g.
+# https://example.com/files/..., use handle_path so the prefix is stripped,
+# and set PUBLIC_BASE_URL=https://example.com/files:
+#
+# example.com {
+# 	handle_path /files/* {
+# 		request_body {
+# 			max_size 30MB
+# 		}
+# 		reverse_proxy 127.0.0.1:8080
+# 	}
+# }
